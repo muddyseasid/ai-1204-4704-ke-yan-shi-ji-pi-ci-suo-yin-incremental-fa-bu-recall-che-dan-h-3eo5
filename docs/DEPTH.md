@@ -30,15 +30,16 @@
 | TRAP-50 | BM25F 文本分与属性向量余弦分异构尺度融合采用分位数秩归一化与 RRF，任意放大某路分数倍数不改变排序 | `src/reagent_index_ops/search_executor/hybrid_ranker.py` | `tests/test_search_executor.py` |
 | TRAP-53 | 单条检索与批量拼批检索输出严格保持批不变性（Batch Invariance），批内顺序与干扰查询不污染目标排序与分数 | `src/reagent_index_ops/search_executor/hybrid_ranker.py` `src/reagent_index_ops/search_executor/service.py` | `tests/test_search_executor.py` |
 | TRAP-54 | 世代切换、紧急撤单或回滚后自动作废旧世代/旧墓碑指纹对应的查询缓存并触发重算，杜绝读到已撤单陈旧命中 | `src/reagent_index_ops/epoch_switcher/switch_controller.py` `src/reagent_index_ops/search_executor/service.py` | `tests/test_epoch_switcher.py` `tests/test_search_executor.py` |
+| TRAP-57 | 批次剩余效期是查询时刻的相对量，禁止在建段时固化进属性向量；跨分代补量后新旧段建段基准不同，同一查询时刻不可比。检索时刻以统一 `query_epoch_sec` 重算全部候选（含历史分代旧批次）的效期维度，旧建段基准即时失效；查询时点后移临期批次余弦与排位真实下移，但 BM25F 精确 CAS 命中的化学匹配优势不被效期路反超 | `src/reagent_index_ops/inverted_delta/delta_builder.py` `src/reagent_index_ops/search_executor/hybrid_ranker.py` `src/reagent_index_ops/segment_committer/commit_engine.py` | `tests/test_shelf_life_ranking.py` |
 
 ## 状态传播与持久化契约
 
 所有核心状态持久化在 `src/reagent_index_ops/core/index_catalog.py` 管理的 SQLite WAL 数据库中，跨模块版本传播路径为：
 
 1. `batch_ingestor` 产出校验后的 `ValidatedLotRecord` 与隔离的 `RejectedLotRecord`；
-2. `inverted_delta` 基于校验批次构建 `InvertedDeltaSegment`（倒排词项表、BM25F 字段统计、8 维属性向量）；
+2. `inverted_delta` 基于校验批次构建 `InvertedDeltaSegment`（倒排词项表、BM25F 字段统计、8 维属性向量）；其中剩余效期维度按建段基准编码并随快照落盘，仅作审计基准，不直接参与检索排位（TRAP-57）；
 3. `segment_committer` 通过乐观锁版本号将增量段合并提交为不可变 `IndexGeneration` 并记录重叠冲突告警；
 4. `recall_revoker` 写入 `RevocationTombstone`，扫描受影响世代并推荐 `RollbackTargetPlan`；
 5. `epoch_switcher` 原子切换 `active_generation_id`，递增 `epoch_revision`，主动清理失效的 `query_cache`；
-6. `search_executor` 读取 `active_generation_id` 与最新 `tombstone_digest`，按 `(generation_id, tombstone_digest, policy_digest, query_signature)` 隔离查询缓存；
+6. `search_executor` 读取 `active_generation_id` 与最新 `tombstone_digest`，按 `(generation_id, tombstone_digest, policy_digest, query_signature)` 隔离查询缓存；检索时刻对全部候选（含历史分代旧批次）以统一 `query_epoch_sec` 重算效期维度并重建 8 维属性向量，再做余弦与分位数/RRF 融合，保证跨分代同口径与查询时刻动态衰减（TRAP-57）；
 7. `snapshot_journal` 追加不可变链式哈希记录，并出具五维一致性的 `ConsistencyProof`。

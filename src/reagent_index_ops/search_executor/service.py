@@ -142,6 +142,7 @@ class SearchExecutorService:
             required_grade=request.required_grade,
             bm25_scale=request.bm25_scale,
             vector_scale=request.vector_scale,
+            document_vector_encoder=self.delta_service.reencode_document_vector,
         )
         metrics = compute_safe_ir_metrics(
             ranked_lot_ids=[hit.lot_id for hit in hits],

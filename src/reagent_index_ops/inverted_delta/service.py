@@ -11,6 +11,7 @@ from .delta_builder import (
     build_inverted_delta,
     encode_query_attribute_profile,
     encode_reagent_attributes,
+    reencode_document_vector_at_query,
     tokenize_chemical_text,
 )
 
@@ -57,6 +58,14 @@ class InvertedDeltaService:
     def build_query_vector(self, profile: dict[str, Any] | None) -> tuple[float, ...] | None:
         """将查询侧属性偏好编码为 8 维单位向量。"""
         return encode_query_attribute_profile(profile)
+
+    def reencode_document_vector(
+        self,
+        document: dict[str, Any],
+        query_epoch_sec: int,
+    ) -> tuple[float, ...]:
+        """以统一查询时刻重算批次属性向量（效期跨分代同口径，旧建段基准失效）。"""
+        return reencode_document_vector_at_query(document, query_epoch_sec)
 
     def encode_attributes(
         self,

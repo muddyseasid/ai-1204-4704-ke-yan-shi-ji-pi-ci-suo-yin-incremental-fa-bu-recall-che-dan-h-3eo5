@@ -134,7 +134,13 @@ def merge_generation_snapshot(
             doc_freq[term] = len(valid_entries)
 
     return {
-        "schema_version": 1,
+        "schema_version": 2,
+        "shelf_encoding": {
+            "mode": "query_time_relative",
+            "shelf_dimension_index": 4,
+            "horizon_days": 730,
+            "note": "效期维度在检索时刻按统一 query_epoch_sec 重算，建段 attribute_vector 仅作落盘审计基准",
+        },
         "doc_count": doc_count,
         "documents": sorted_docs,
         "postings": sorted_postings,

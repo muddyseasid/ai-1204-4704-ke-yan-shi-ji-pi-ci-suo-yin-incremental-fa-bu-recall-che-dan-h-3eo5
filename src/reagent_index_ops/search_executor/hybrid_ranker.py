@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 
 from .contracts import EmptyStateCode, EvaluationMetrics, SearchHit
 
@@ -248,8 +248,13 @@ def rank_candidates_for_query(
     required_grade: str | None = None,
     bm25_scale: float = 1.0,
     vector_scale: float = 1.0,
+    document_vector_encoder: Callable[[dict[str, Any], int], tuple[float, ...]] | None = None,
 ) -> tuple[EmptyStateCode, tuple[SearchHit, ...], int, int]:
-    """在指定世代快照上执行单条确定性混合检索（无跨查询状态，保障 TRAP-53 批不变性）。"""
+    """在指定世代快照上执行单条确定性混合检索（无跨查询状态，保障 TRAP-53 批不变性）。
+
+    ``document_vector_encoder`` 以 ``(document, query_epoch_sec)`` 为参数，在检索时刻
+    按统一查询口径重算批次属性向量；未注入时回退到建段固化向量（仅用于离线兼容场景）。
+    """
     documents: dict[str, dict[str, Any]] = snapshot.get("documents", {})
     if not documents:
         return EmptyStateCode.EMPTY_NO_MATCH, (), 0, 0
@@ -299,7 +304,11 @@ def rank_candidates_for_query(
     for lot_id in eligible_ids:
         doc = documents[lot_id]
         b_score = float(raw_bm25.get(lot_id, 0.0))
-        cos_val = cosine_similarity(doc.get("attribute_vector", ()), anchor_vec)
+        if document_vector_encoder is not None:
+            doc_vec = document_vector_encoder(doc, query_epoch_sec)
+        else:
+            doc_vec = doc.get("attribute_vector", ())
+        cos_val = cosine_similarity(doc_vec, anchor_vec)
         bm25_map[lot_id] = b_score * scale_b
         vec_map[lot_id] = cos_val * scale_v
         raw_cos_map[lot_id] = round(cos_val, 6)

@@ -23,6 +23,12 @@ ALNUM_TOKEN_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*", re.IGNORECASE)
 CAS_ATOM_RE = re.compile(r"^\d{2,7}-\d{2}-\d$")
 CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]+")
 
+# 8 \u7ef4\u5c5e\u6027\u5411\u91cf\u4e2d\u300c\u6279\u6b21\u5269\u4f59\u6548\u671f\u300d\u6240\u5728\u7684\u7ef4\u5ea6\u4e0b\u6807\uff08\u89c1 encode_reagent_attributes \u7684 raw \u5143\u7ec4\uff09\u3002
+SHELF_DIMENSION_INDEX = 4
+# \u5269\u4f59\u6548\u671f\u5f52\u4e00\u5316\u7a97\u53e3\uff08\u5929\uff09\uff0c\u4e0e encode_reagent_attributes \u5185 shelf_norm \u7684\u53e3\u5f84\u4fdd\u6301\u4e00\u81f4\u3002
+SHELF_HORIZON_DAYS = 730.0
+SECONDS_PER_DAY = 86400.0
+
 GRADE_SCORE_MAP: dict[str, float] = {
     "LCMS": 1.00,
     "HPLC": 0.92,
@@ -87,7 +93,7 @@ def encode_reagent_attributes(
     temp_norm = max(0.0, min(1.0, (storage_temp_c + 80.0) / 125.0))
     hazard_norm = max(0.0, min(1.0, 1.0 - (hazard_level / 4.0)))
     pack_norm = max(0.0, min(1.0, math.log1p(max(pack_volume_ml, 0.0)) / math.log1p(10000.0)))
-    shelf_norm = max(0.0, min(1.0, max(shelf_remaining_days, 0.0) / 730.0))
+    shelf_norm = max(0.0, min(1.0, max(shelf_remaining_days, 0.0) / SHELF_HORIZON_DAYS))
     polarity_norm = max(0.0, min(1.0, polarity_index / 10.2))
     tier_norm = max(0.0, min(1.0, supplier_tier / 3.0))
     grade_norm = GRADE_SCORE_MAP.get(grade.upper(), 0.65)
@@ -127,6 +133,49 @@ def encode_query_attribute_profile(profile: dict[str, Any] | None) -> tuple[floa
         polarity_index=float(profile.get("polarity_index", 5.5)),
         supplier_tier=int(profile.get("supplier_tier", 3)),
         grade=str(profile.get("grade", "HPLC")),
+    )
+
+
+def reencode_document_vector_at_query(
+    document: dict[str, Any],
+    query_epoch_sec: int,
+) -> tuple[float, ...]:
+    """在检索时刻按统一查询口径重算批次 8 维 L2 单位属性向量。
+
+    建段时写入的 ``attribute_vector`` 把「批次剩余效期」固化在各自分代的
+    ``reference_timestamp`` 基准上；跨分代补量后新旧段基准不同，同一查询时刻
+    并不可比，且查询时点后移时临期批次的效期维度不会真实衰减。这里以
+    ``query_epoch_sec`` 作为所有批次（无论来自哪个历史分代）的唯一效期基准，
+    其余 7 个不随时间变化的理化/履约维度直接由文档标量字段重建，再整体重新
+    L2 单位化，保证新旧批次在同一查询时刻使用完全相同的编码口径。
+    """
+    required = (
+        "end_epoch_sec",
+        "purity_pct",
+        "storage_temp_c",
+        "hazard_level",
+        "pack_volume_ml",
+        "polarity_index",
+        "supplier_tier",
+        "grade",
+    )
+    if any(key not in document for key in required):
+        stored = document.get("attribute_vector")
+        return tuple(float(x) for x in stored) if isinstance(stored, (list, tuple)) else ()
+
+    shelf_remaining_days = max(
+        0.0,
+        (int(document["end_epoch_sec"]) - int(query_epoch_sec)) / SECONDS_PER_DAY,
+    )
+    return encode_reagent_attributes(
+        purity_pct=float(document["purity_pct"]),
+        storage_temp_c=float(document["storage_temp_c"]),
+        hazard_level=int(document["hazard_level"]),
+        pack_volume_ml=float(document["pack_volume_ml"]),
+        shelf_remaining_days=shelf_remaining_days,
+        polarity_index=float(document["polarity_index"]),
+        supplier_tier=int(document["supplier_tier"]),
+        grade=str(document["grade"]),
     )
 
 

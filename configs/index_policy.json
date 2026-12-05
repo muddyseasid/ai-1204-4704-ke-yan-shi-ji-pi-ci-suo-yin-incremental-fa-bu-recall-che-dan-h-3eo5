@@ -35,6 +35,10 @@
   },
   "vector_encoding": {
     "dimensions": 8,
-    "reference_timestamp": "2026-06-15T00:00:00Z"
+    "shelf_dimension_index": 4,
+    "shelf_horizon_days": 730,
+    "shelf_encoding_mode": "query_time_relative",
+    "reference_timestamp": "2026-06-15T00:00:00Z",
+    "reference_timestamp_note": "仅用于建段落盘审计向量；检索排位的效期维度在查询时刻按统一 query_time 重算，跨分代同口径"
   }
 }

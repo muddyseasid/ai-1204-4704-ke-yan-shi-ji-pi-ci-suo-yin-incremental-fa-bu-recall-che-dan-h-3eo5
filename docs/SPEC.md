@@ -29,7 +29,7 @@
 
 1. `index_state`：单例行（`state_id=1`），维护 `active_generation_id`、`lock_version`、`epoch_revision`、`tombstone_digest`、`policy_digest`、`updated_at`。
 2. `index_generations`：不可变世代快照，包含 `generation_id`、`parent_generation_id`、`segment_id`、`doc_count`、`manifest_digest`、`overlaps_json`、`snapshot_json`、`created_at`。
-3. `delta_segments`：增量倒排段元数据与统计摘要，包含 `segment_id`、`generation_id`、`lot_count`、`term_count`、`segment_digest`、`payload_json`、`created_at`。
+3. `delta_segments`：增量倒排段元数据与统计摘要，包含 `segment_id`、`generation_id`、`lot_count`、`term_count`、`segment_digest`、`payload_json`、`created_at`。文档内 `attribute_vector` 的效期维度按建段 `reference_timestamp` 编码落盘，仅作不可变审计基准。
 4. `revocation_tombstones`：撤单墓碑表，包含 `tombstone_id`、`lot_id`、`cas_no`、`reagent_code`、`reason`、`severity`、`revoked_at`、`active`。
 5. `query_cache`：检索结果缓存，主键 `cache_key` 由 `(generation_id, tombstone_digest, policy_digest, query_signature)` 计算 SHA-256 生成，世代切换或撤单后强制失效清理。
 6. `snapshot_journal`：不可变链式哈希审计台账，包含 `seq_no`、`event_type`、`generation_id`、`lock_version`、`prev_hash`、`entry_hash`、`payload_json`、`recorded_at`。
@@ -57,3 +57,12 @@
 - `EMPTY_EXPIRED_WINDOW`：存在词项候选命中，但全部不在半开有效期 `[valid_from, valid_until)` 内。
 - `EMPTY_NO_MATCH`：词项与属性条件无任何候选，返回空列表与安全指标 `0.0`。
 - 评测指标（`precision_at_k`、`recall_at_k`、`ndcg_at_k`、`mrr`）在分母为 0 时统一返回 `0.0` 并附带 `undefined_reason`，绝不出现 `ZeroDivisionError` 或 `NaN`。
+
+## 5. 效期特征查询时刻同口径规则（TRAP-57）
+
+- 8 维属性向量的第 5 维（下标 4）为「批次剩余效期」，归一化窗口 730 天，本质是**查询时刻的相对量**，不得在建段时固化后直接用于排位。
+- 跨分代补量时各段 `reference_timestamp` 不同，落盘 `attribute_vector` 的效期维度沿用各自建段基准；该固化向量仅作审计快照，`merge_generation_snapshot` 产出的快照以 `schema_version=2` 与 `shelf_encoding.mode="query_time_relative"` 标记排位口径。
+- 检索执行时，`search_executor` 对激活世代内**全部候选批次（无论来自哪个历史分代）**以请求中的同一 `query_time`（解析为 `query_epoch_sec`）重算剩余效期，并由文档标量字段重建完整 8 维 L2 单位向量后再计算余弦：`shelf_remaining_days = max(0, (end_epoch_sec - query_epoch_sec) / 86400)`。
+- 因此旧建段基准在新效期特征口径下即时失效，新旧批次在同一查询时刻严格同口径；查询时点后移时临期批次的向量余弦与融合排位真实下移。
+- 效期仅作用于属性向量这一路；BM25F 精确 CAS/化学词项命中由 `bm25_weight=0.62` 的分位数/RRF 融合保障，化学匹配更远（无精确 CAS 命中）的批次不得仅凭更新鲜的效期反超精确匹配批次；已越过 `valid_until` 右开边界的批次由有效期过滤剔除，而非靠打分压制。
+- 查询缓存键的 `query_signature` 已包含 `query_time`，不同查询时刻的同查询文本不会相互命中缓存。
